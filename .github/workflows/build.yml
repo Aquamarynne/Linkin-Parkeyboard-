@@ -11,7 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,25 +27,51 @@ jobs:
           gradle-version: '8.11.1'
 
       - name: Extrair projeto
+        run: unzip -q "LinkinParkeyboard-GitHub-Project.zip" -d projeto
+
+      - name: Alinhar Java e Kotlin na JVM 17
+        shell: bash
         run: |
-          unzip -q "LinkinParkeyboard-GitHub-Project.zip" -d projeto
+          set -euo pipefail
+          arquivo=$(find projeto -type f \( -name settings.gradle.kts -o -name settings.gradle \) -print -quit)
+          if [[ -z "$arquivo" ]]; then
+            echo "::error::O ZIP não contém o arquivo settings do Gradle."
+            exit 1
+          fi
+          cd "$(dirname "$arquivo")"
+          modulo=app/build.gradle.kts
+          if [[ ! -f "$modulo" ]]; then modulo=app/build.gradle; fi
+          if [[ ! -f "$modulo" ]]; then
+            echo "::error::Não encontrei app/build.gradle.kts ou app/build.gradle no projeto extraído."
+            exit 1
+          fi
+          # Kotlin já usa a JVM 17. Ajustar somente a cópia extraída do módulo Android.
+          cat >> "$modulo" <<'GRADLE'
+
+          android {
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
+          GRADLE
+          printf 'PASTA_APP=%s\n' "$PWD" >> "$GITHUB_ENV"
 
       - name: Compilar APK
+        shell: bash
         run: |
-          set -e
-          arquivo=$(find projeto -name settings.gradle.kts -o -name settings.gradle | head -1)
-          test -n "$arquivo"
-          cd "$(dirname "$arquivo")"
-          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+          set -euo pipefail
+          cd "$PASTA_APP"
+          if [[ -f gradlew && -f gradle/wrapper/gradle-wrapper.jar ]]; then
             chmod +x gradlew
-            ./gradlew assembleDebug
+            ./gradlew :app:assembleDebug --console=plain
           else
-            gradle assembleDebug
+            gradle :app:assembleDebug --console=plain
           fi
 
       - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
           name: Linkin-Parkeyboard-APK
-          path: projeto/**/build/outputs/apk/debug/*.apk
+          path: projeto/**/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
